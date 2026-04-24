@@ -6,7 +6,7 @@ import 'package:se_project_frontend/src/features/backend_status/data/backend_sta
 import 'package:se_project_frontend/src/features/backend_status/domain/backend_status.dart';
 
 void main() {
-  testWidgets('shows configured backend information', (tester) async {
+  testWidgets('shows PETTO landing screen', (tester) async {
     final config = AppConfig(
       appName: 'SE Project Frontend',
       apiBaseUrl: 'https://example.com/api',
@@ -24,9 +24,9 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    expect(find.text('Frontend Ready for Backend'), findsOneWidget);
-    expect(find.text('Base URL: https://example.com/api'), findsOneWidget);
-    expect(find.text('Backend reachable'), findsOneWidget);
+    expect(find.text('PETTO'), findsOneWidget);
+    expect(find.text('Sign In'), findsOneWidget);
+    expect(find.text('Create Account'), findsOneWidget);
   });
 }
 
