@@ -199,6 +199,7 @@ abstract final class PettoMockData {
         role: ChatRole.ai,
         text:
             "Hello! I'm PETTO AI. Share a photo and symptoms for a preliminary assessment, then ask follow-up questions anytime.",
+        timeLabel: 'now',
       ),
     ];
   }

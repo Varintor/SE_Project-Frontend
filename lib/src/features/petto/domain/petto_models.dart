@@ -203,10 +203,11 @@ class VetProfile {
 }
 
 class ChatMessage {
-  const ChatMessage({required this.role, required this.text});
+  const ChatMessage({required this.role, required this.text, this.timeLabel});
 
   final ChatRole role;
   final String text;
+  final String? timeLabel;
 }
 
 class AiAssessment {

@@ -38,6 +38,7 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
   PettoHealthTab _healthTab = PettoHealthTab.overview;
   PettoVetTab _vetTab = PettoVetTab.browse;
   final TextEditingController _chatController = TextEditingController();
+  final ScrollController _chatScrollController = ScrollController();
   final TextEditingController _symptomController = TextEditingController();
   String _selectedImageLabel = 'No photo selected yet';
   bool _sending = false;
@@ -65,11 +66,13 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
         _pets = PettoMockData.pulse(_pets);
       });
     });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollChatToLatest());
   }
 
   @override
   void dispose() {
     _chatController.dispose();
+    _chatScrollController.dispose();
     _symptomController.dispose();
     _pulseTimer?.cancel();
     super.dispose();
@@ -141,9 +144,11 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
           role: ChatRole.ai,
           text:
               '${assessmentRiskLabel(assessment.risk)} for ${_selectedPet.name}. ${assessment.recommendation}',
+          timeLabel: _nowTimeLabel(),
         ),
       ];
     });
+    _scrollChatToLatest();
     _showToast('AI assessment updated');
   }
 
@@ -474,6 +479,28 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  void _scrollChatToLatest() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_chatScrollController.hasClients) {
+        return;
+      }
+      _chatScrollController.animateTo(
+        _chatScrollController.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  String _formatTimeOfDay(DateTime value) {
+    final hour = value.hour % 12 == 0 ? 12 : value.hour % 12;
+    final minute = value.minute.toString().padLeft(2, '0');
+    final suffix = value.hour >= 12 ? 'PM' : 'AM';
+    return '$hour:$minute $suffix';
+  }
+
+  String _nowTimeLabel() => _formatTimeOfDay(DateTime.now());
+
   Future<void> _sendMessage([String? preset]) async {
     final text = (preset ?? _chatController.text).trim();
     if (text.isEmpty || _sending) {
@@ -481,10 +508,18 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
     }
 
     setState(() {
-      _messages = [..._messages, ChatMessage(role: ChatRole.user, text: text)];
+      _messages = [
+        ..._messages,
+        ChatMessage(
+          role: ChatRole.user,
+          text: text,
+          timeLabel: _nowTimeLabel(),
+        ),
+      ];
       _chatController.clear();
       _sending = true;
     });
+    _scrollChatToLatest();
 
     await Future<void>.delayed(const Duration(milliseconds: 650));
     if (!mounted) {
@@ -497,222 +532,36 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
         ChatMessage(
           role: ChatRole.ai,
           text: PettoMockData.aiReply(input: text, pet: _selectedPet),
+          timeLabel: _nowTimeLabel(),
         ),
       ];
       _sending = false;
     });
+    _scrollChatToLatest();
   }
 
-  void _openConsultDialog(VetProfile vet) {
-    final controller = TextEditingController();
-    var sent = false;
+  void _openVetChatSheet(VetProfile vet) {
     final assessment = _selectedAssessment;
-    showDialog<void>(
+    showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
       builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              backgroundColor: PettoColors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(24),
-              ),
-              titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
-              contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 18),
-              title: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Consult Request',
-                      style: PettoTextStyles.heading(
-                        PettoColors.ink0,
-                        size: 20,
-                      ),
+        return FractionallySizedBox(
+          heightFactor: .965,
+          child: ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+            child: _VetConsultSheet(
+              vet: vet,
+              pet: _selectedPet,
+              assessment: assessment,
+              onShareAssessment: assessment == null
+                  ? null
+                  : () => _saveAssessment(
+                      assessment.copyWith(sharedWithVet: true),
                     ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-              content: sent
-                  ? Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 70,
-                          height: 70,
-                          decoration: BoxDecoration(
-                            color: PettoColors.sagePale,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: PettoColors.sageBorder,
-                              width: 2,
-                            ),
-                          ),
-                          child: const Icon(
-                            Icons.check_rounded,
-                            color: PettoColors.sage,
-                            size: 32,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'Request Sent!',
-                          style: PettoTextStyles.heading(
-                            PettoColors.ink0,
-                            size: 22,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '${vet.name} will reply within 30 minutes.',
-                          textAlign: TextAlign.center,
-                          style: PettoTextStyles.body(
-                            PettoColors.ink2,
-                            size: 14,
-                          ),
-                        ),
-                      ],
-                    )
-                  : Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: PettoColors.amberPale,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: PettoColors.amberLight,
-                              width: 1.2,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 48,
-                                height: 48,
-                                decoration: BoxDecoration(
-                                  color: PettoColors.cream1,
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: const Icon(
-                                  Icons.person_rounded,
-                                  color: PettoColors.amber,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      vet.name,
-                                      style: PettoTextStyles.heading(
-                                        PettoColors.ink0,
-                                        size: 16,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      '${vet.specialty} · ${vet.clinic}',
-                                      style: PettoTextStyles.body(
-                                        PettoColors.ink2,
-                                        size: 12,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      '${vet.rating} · ${vet.priceLabel}',
-                                      style: PettoTextStyles.body(
-                                        PettoColors.amber,
-                                        size: 12,
-                                        weight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        TextField(
-                          controller: controller,
-                          maxLines: 3,
-                          decoration: InputDecoration(
-                            labelText:
-                                'Tell ${vet.name.split(' ').length > 1 ? vet.name.split(' ')[1] : vet.name} about ${_selectedPet.name}',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: PettoColors.sagePale,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: PettoColors.sageBorder),
-                          ),
-                          child: Text(
-                            'Sharing ${_selectedPet.name}\'s data: ${_selectedPet.heartRate} bpm · ${_selectedPet.temperature.toStringAsFixed(1)}°C · ${_selectedPet.weight.toStringAsFixed(1)} kg',
-                            style: PettoTextStyles.body(
-                              PettoColors.sage,
-                              size: 12,
-                            ),
-                          ),
-                        ),
-                        if (assessment != null) ...[
-                          const SizedBox(height: 10),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: assessmentRiskSurface(assessment.risk),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: assessmentRiskColor(assessment.risk),
-                                width: 1.2,
-                              ),
-                            ),
-                            child: Text(
-                              'AI assessment attached: ${assessmentRiskLabel(assessment.risk)} · ${assessment.symptomSummary}',
-                              style: PettoTextStyles.body(
-                                assessmentRiskColor(assessment.risk),
-                                size: 12,
-                                weight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-              actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              actions: [
-                PettoButton(
-                  label: sent ? 'Done' : 'Send Request',
-                  onPressed: sent
-                      ? () => Navigator.of(context).pop()
-                      : () {
-                          if (controller.text.trim().isEmpty) {
-                            return;
-                          }
-                          if (assessment != null) {
-                            _saveAssessment(
-                              assessment.copyWith(sharedWithVet: true),
-                            );
-                          }
-                          setDialogState(() => sent = true);
-                        },
-                  fullWidth: true,
-                  icon: sent ? Icons.check_rounded : Icons.send_rounded,
-                ),
-              ],
-            );
-          },
+            ),
+          ),
         );
       },
     );
@@ -1074,7 +923,7 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
                       },
                     );
                   },
-                  separatorBuilder: (_, __) => const SizedBox(width: 14),
+                  separatorBuilder: (context, _) => const SizedBox(width: 14),
                   itemCount: _pets.length + 1,
                 ),
               ),
@@ -1183,7 +1032,7 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
                             width: 42,
                             height: 42,
                             decoration: BoxDecoration(
-                              color: mission.color.withOpacity(.12),
+                              color: mission.color.withValues(alpha: .12),
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: Icon(mission.icon, color: mission.color),
@@ -1307,7 +1156,9 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
                                   width: 38,
                                   height: 38,
                                   decoration: BoxDecoration(
-                                    color: activity.color.withOpacity(.12),
+                                    color: activity.color.withValues(
+                                      alpha: .12,
+                                    ),
                                     borderRadius: BorderRadius.circular(12),
                                   ),
                                   child: Icon(
@@ -1376,7 +1227,7 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: PettoColors.sage.withOpacity(.14),
+                        color: PettoColors.sage.withValues(alpha: .14),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: const Icon(
@@ -1474,7 +1325,7 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
                                   width: 40,
                                   height: 40,
                                   decoration: BoxDecoration(
-                                    color: alert.color.withOpacity(.12),
+                                    color: alert.color.withValues(alpha: .12),
                                     borderRadius: BorderRadius.circular(12),
                                   ),
                                   child: Icon(
@@ -1515,7 +1366,9 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
                                     shape: BoxShape.circle,
                                     boxShadow: [
                                       BoxShadow(
-                                        color: alert.color.withOpacity(.36),
+                                        color: alert.color.withValues(
+                                          alpha: .36,
+                                        ),
                                         blurRadius: 8,
                                       ),
                                     ],
@@ -2044,220 +1897,273 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
     final assessment = _selectedAssessment;
     final compact = context.pettoCompact;
     final horizontalInset = compact ? 16.0 : 20.0;
+    final hasPhoto = _selectedImageLabel != 'No photo selected yet';
+    final accent = assessment == null
+        ? PettoColors.rose
+        : assessmentRiskColor(assessment.risk);
+
+    void primePrompt(String prompt) {
+      _chatController.text = prompt;
+      _chatController.selection = TextSelection.collapsed(
+        offset: _chatController.text.length,
+      );
+    }
+
     return ListView(
+      physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.only(bottom: 24),
       children: [
-        PettoReveal(
-          delay: const Duration(milliseconds: 80),
-          child: Container(
-            width: double.infinity,
-            padding: EdgeInsets.fromLTRB(
-              horizontalInset,
-              compact ? 22 : 28,
-              horizontalInset,
-              20,
-            ),
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [PettoColors.cream1, PettoColors.cream0],
-              ),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: PettoColors.amberPale,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: PettoColors.amberLight,
-                      width: 1.4,
+        Padding(
+          padding: EdgeInsets.fromLTRB(horizontalInset, 12, horizontalInset, 0),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                  child: Align(
+                    alignment: Alignment.center,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: _pets
+                          .asMap()
+                          .entries
+                          .map(
+                            (entry) => Padding(
+                              padding: EdgeInsets.only(
+                                right: entry.key == _pets.length - 1 ? 0 : 8,
+                              ),
+                              child: PetSelectorChip(
+                                pet: entry.value,
+                                selected: entry.value.id == _selectedPetId,
+                                onTap: () => setState(
+                                  () => _selectedPetId = entry.value.id,
+                                ),
+                              ),
+                            ),
+                          )
+                          .toList(),
                     ),
                   ),
-                  child: const Icon(
-                    Icons.pets_rounded,
-                    color: PettoColors.amber,
-                    size: 28,
-                  ),
                 ),
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'PETTO AI',
-                      style: PettoTextStyles.heading(
-                        PettoColors.ink0,
-                        size: 20,
-                      ),
-                    ),
-                    Row(
-                      children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: const BoxDecoration(
-                            color: PettoColors.sage,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          'Always here for you',
-                          style: PettoTextStyles.body(
-                            PettoColors.sage,
-                            size: 12,
-                            weight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                const Spacer(),
-                const PettoPill(
-                  label: 'Mock AI',
-                  background: PettoColors.duskPale,
-                  foreground: PettoColors.dusk,
-                  borderColor: PettoColors.duskBorder,
-                ),
-              ],
-            ),
+              );
+            },
           ),
         ),
         Padding(
-          padding: EdgeInsets.fromLTRB(horizontalInset, 14, horizontalInset, 0),
+          padding: EdgeInsets.fromLTRB(horizontalInset, 16, horizontalInset, 0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: _pets
-                      .map(
-                        (item) => Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: PetSelectorChip(
-                            pet: item,
-                            selected: item.id == _selectedPetId,
-                            onTap: () =>
-                                setState(() => _selectedPetId = item.id),
-                          ),
-                        ),
-                      )
-                      .toList(),
-                ),
-              ),
-              const SizedBox(height: 14),
               PettoReveal(
-                delay: const Duration(milliseconds: 170),
+                delay: const Duration(milliseconds: 80),
                 child: Container(
-                  padding: const EdgeInsets.all(18),
+                  clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
-                    color: PettoColors.white,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: PettoColors.cream2, width: 1.4),
-                    boxShadow: const [
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        PettoColors.cream1,
+                        PettoColors.white,
+                        accent.withValues(alpha: .03),
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(34),
+                    border: Border.all(
+                      color: PettoColors.cream3.withValues(alpha: .45),
+                      width: 1,
+                    ),
+                    boxShadow: [
                       BoxShadow(
-                        color: PettoColors.shadow,
-                        blurRadius: 8,
-                        offset: Offset(0, 2),
+                        color: PettoColors.ink0.withValues(alpha: .05),
+                        blurRadius: 26,
+                        offset: const Offset(0, 10),
                       ),
                     ],
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Stack(
                     children: [
-                      const EyebrowText('Health Assessment'),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Upload a photo and describe symptoms',
-                        style: PettoTextStyles.heading(
-                          PettoColors.ink0,
-                          size: 18,
+                      Positioned(
+                        top: -14,
+                        right: -10,
+                        child: Container(
+                          width: 112,
+                          height: 112,
+                          decoration: BoxDecoration(
+                            color: accent.withValues(alpha: .10),
+                            shape: BoxShape.circle,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'PETTO AI provides a preliminary observation only. Always consult a licensed veterinarian before taking medical action.',
-                        style: PettoTextStyles.body(
-                          PettoColors.ink2,
-                          size: 13,
-                          height: 1.6,
+                      Positioned(
+                        bottom: -22,
+                        left: -12,
+                        child: Container(
+                          width: 84,
+                          height: 84,
+                          decoration: BoxDecoration(
+                            color: PettoColors.amberPale.withValues(alpha: .72),
+                            shape: BoxShape.circle,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 16),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: PettoColors.amberPale,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: PettoColors.amberLight),
-                        ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(22, 22, 22, 20),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
                               children: [
                                 Container(
-                                  width: 40,
-                                  height: 40,
-                                  decoration: BoxDecoration(
-                                    color: PettoColors.white,
-                                    borderRadius: BorderRadius.circular(12),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
                                   ),
-                                  child: const Icon(
-                                    Icons.photo_camera_back_rounded,
-                                    color: PettoColors.amber,
+                                  decoration: BoxDecoration(
+                                    color: PettoColors.white.withValues(
+                                      alpha: .86,
+                                    ),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: PettoColors.cream3.withValues(
+                                        alpha: .42,
+                                      ),
+                                      width: 1,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const _StatusPulseDot(
+                                        color: PettoColors.sage,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'AI CARE',
+                                        style: PettoTextStyles.label(
+                                          PettoColors.ink2,
+                                          size: 10,
+                                          spacing: 1.4,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                const SizedBox(width: 12),
-                                Expanded(
+                                const Spacer(),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: assessment == null
+                                        ? PettoColors.rosePale.withValues(
+                                            alpha: .72,
+                                          )
+                                        : assessmentRiskSurface(
+                                            assessment.risk,
+                                          ).withValues(alpha: .82),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: accent.withValues(alpha: .18),
+                                      width: 1,
+                                    ),
+                                  ),
                                   child: Text(
-                                    _selectedImageLabel,
+                                    assessment == null
+                                        ? 'Soft check-in'
+                                        : assessmentRiskLabel(assessment.risk),
                                     style: PettoTextStyles.body(
-                                      PettoColors.ink1,
-                                      size: 13,
+                                      accent,
+                                      size: 11,
                                       weight: FontWeight.w700,
                                     ),
                                   ),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 12),
+                            const SizedBox(height: 18),
+                            Text(
+                              'A calmer care space for ${pet.name}',
+                              style: PettoTextStyles.display(
+                                PettoColors.ink0,
+                                size: compact ? 27 : 31,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              'Photo check-ins, gentle guidance, and follow-up chat in one flow.',
+                              style: PettoTextStyles.body(
+                                PettoColors.ink2,
+                                size: 13,
+                                height: 1.55,
+                              ),
+                            ),
+                            const SizedBox(height: 20),
                             Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
-                                Expanded(
-                                  child: PettoButton(
-                                    label: 'Take Photo',
-                                    onPressed: () {
-                                      setState(() {
-                                        _selectedImageLabel =
-                                            'Camera capture for ${pet.name}';
-                                      });
-                                    },
-                                    outline: true,
-                                    icon: Icons.camera_alt_rounded,
-                                    compact: true,
+                                PettoBob(
+                                  offset: 10,
+                                  duration: const Duration(milliseconds: 700),
+                                  child: Container(
+                                    width: compact ? 72 : 82,
+                                    height: compact ? 76 : 86,
+                                    decoration: BoxDecoration(
+                                      color: PettoColors.white.withValues(
+                                        alpha: .9,
+                                      ),
+                                      borderRadius: BorderRadius.circular(24),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: PettoColors.ink0.withValues(
+                                            alpha: .05,
+                                          ),
+                                          blurRadius: 18,
+                                          offset: const Offset(0, 8),
+                                        ),
+                                      ],
+                                    ),
+                                    child: Center(
+                                      child: PetAvatar(pet: pet, size: 54),
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(width: 10),
+                                const SizedBox(width: 14),
                                 Expanded(
-                                  child: PettoButton(
-                                    label: 'Select Photo',
-                                    onPressed: () {
-                                      setState(() {
-                                        _selectedImageLabel =
-                                            'Gallery photo for ${pet.name}';
-                                      });
-                                    },
-                                    color: PettoColors.sage,
-                                    icon: Icons.photo_library_rounded,
-                                    compact: true,
+                                  child: Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      _AiStatBadge(
+                                        label: 'Heart',
+                                        value: '${pet.heartRate}',
+                                        suffix: 'bpm',
+                                        color: PettoColors.terra,
+                                        background: PettoColors.white,
+                                        borderColor: PettoColors.cream2,
+                                      ),
+                                      _AiStatBadge(
+                                        label: 'Temp',
+                                        value: pet.temperature.toStringAsFixed(
+                                          1,
+                                        ),
+                                        suffix: '°C',
+                                        color: PettoColors.amber,
+                                        background: PettoColors.white,
+                                        borderColor: PettoColors.cream2,
+                                      ),
+                                      _AiStatBadge(
+                                        label: 'Mood',
+                                        value: pet.status == PetStatus.healthy
+                                            ? 'Bright'
+                                            : 'Care',
+                                        color: accent,
+                                        background: PettoColors.white,
+                                        borderColor: PettoColors.cream2,
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ],
@@ -2265,64 +2171,31 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 14),
-                      TextField(
-                        controller: _symptomController,
-                        maxLines: 4,
-                        decoration: InputDecoration(
-                          labelText: 'Symptoms and behavior notes',
-                          hintText:
-                              'Example: breathing fast, low appetite, less active than usual...',
-                          suffixIcon: IconButton(
-                            onPressed: () => _symptomController.clear(),
-                            icon: const Icon(Icons.close_rounded),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: PettoButton(
-                              label: _analyzingAssessment
-                                  ? 'Analyzing...'
-                                  : 'Analyze Symptoms',
-                              onPressed: _analyzingAssessment
-                                  ? null
-                                  : _runAssessment,
-                              icon: Icons.psychology_alt_rounded,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: PettoButton(
-                              label: 'Send to Vet',
-                              onPressed: assessment == null
-                                  ? null
-                                  : _shareAssessmentToVet,
-                              outline: true,
-                              icon: Icons.forward_to_inbox_rounded,
-                            ),
-                          ),
-                        ],
-                      ),
                     ],
                   ),
                 ),
               ),
-              if (assessment != null) ...[
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(20),
+              const SizedBox(height: 16),
+              PettoReveal(
+                delay: const Duration(milliseconds: 150),
+                child: Container(
+                  padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
-                    color: PettoColors.white,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: PettoColors.cream2, width: 1.4),
-                    boxShadow: const [
+                    gradient: const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [PettoColors.white, PettoColors.cream0],
+                    ),
+                    borderRadius: BorderRadius.circular(30),
+                    border: Border.all(
+                      color: PettoColors.cream3.withValues(alpha: .44),
+                      width: 1,
+                    ),
+                    boxShadow: [
                       BoxShadow(
-                        color: PettoColors.shadow,
-                        blurRadius: 8,
-                        offset: Offset(0, 2),
+                        color: PettoColors.ink0.withValues(alpha: .045),
+                        blurRadius: 22,
+                        offset: const Offset(0, 8),
                       ),
                     ],
                   ),
@@ -2330,284 +2203,635 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: PettoColors.amberPale.withValues(
+                                alpha: .9,
+                              ),
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: const Icon(
+                              Icons.auto_awesome_rounded,
+                              color: PettoColors.amber,
+                              size: 20,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const EyebrowText('Assessment Result'),
-                                const SizedBox(height: 6),
                                 Text(
-                                  'Interactive AI result for ${pet.name}',
+                                  'Care chat',
                                   style: PettoTextStyles.heading(
                                     PettoColors.ink0,
-                                    size: 18,
+                                    size: 22,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Check in, scan, and chat in one soft flow.',
+                                  style: PettoTextStyles.body(
+                                    PettoColors.ink2,
+                                    size: 13,
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          PettoPill(
-                            label: assessmentRiskLabel(assessment.risk),
-                            background: assessmentRiskSurface(assessment.risk),
-                            foreground: assessmentRiskColor(assessment.risk),
-                            borderColor: assessmentRiskColor(assessment.risk),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: PettoColors.cream1,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Text(
-                          '${assessment.imageLabel}\nSubmitted: ${assessment.symptomSummary}',
-                          style: PettoTextStyles.body(
-                            PettoColors.ink1,
-                            size: 13,
-                            height: 1.6,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      Text(
-                        assessment.observation,
-                        style: PettoTextStyles.body(
-                          PettoColors.ink1,
-                          size: 14,
-                          height: 1.65,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: assessmentRiskSurface(assessment.risk),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: assessmentRiskColor(assessment.risk),
-                            width: 1.2,
-                          ),
-                        ),
-                        child: Text(
-                          assessment.recommendation,
-                          style: PettoTextStyles.body(
-                            assessmentRiskColor(assessment.risk),
-                            size: 13,
-                            weight: FontWeight.w700,
-                            height: 1.6,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Text(
-                            formatRelativeDay(assessment.analyzedAt),
-                            style: PettoTextStyles.body(
-                              PettoColors.ink3,
-                              size: 11,
-                              weight: FontWeight.w700,
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _sending
+                                  ? PettoColors.amberPale.withValues(alpha: .82)
+                                  : PettoColors.sagePale.withValues(alpha: .82),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: _sending
+                                    ? PettoColors.amberLight.withValues(
+                                        alpha: .28,
+                                      )
+                                    : PettoColors.sageBorder.withValues(
+                                        alpha: .4,
+                                      ),
+                                width: 1,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _StatusPulseDot(
+                                  color: _sending
+                                      ? PettoColors.amber
+                                      : PettoColors.sage,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  _sending ? 'Thinking' : 'Ready',
+                                  style: PettoTextStyles.body(
+                                    _sending
+                                        ? PettoColors.amber
+                                        : PettoColors.sage,
+                                    size: 11,
+                                    weight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          const Spacer(),
-                          PettoPill(
-                            label: assessment.sharedWithVet
-                                ? 'Shared with Vet'
-                                : 'Not Shared Yet',
-                            background: assessment.sharedWithVet
-                                ? PettoColors.sagePale
-                                : PettoColors.cream1,
-                            foreground: assessment.sharedWithVet
-                                ? PettoColors.sage
-                                : PettoColors.ink2,
-                            borderColor: assessment.sharedWithVet
-                                ? PettoColors.sageBorder
-                                : PettoColors.cream2,
-                            icon: assessment.sharedWithVet
-                                ? Icons.check_rounded
-                                : Icons.schedule_rounded,
-                          ),
                         ],
+                      ),
+                      const SizedBox(height: 14),
+                      _AiHeroBanner(pet: pet, assessment: assessment),
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: hasPhoto
+                                ? [
+                                    PettoColors.sagePale.withValues(alpha: .82),
+                                    PettoColors.white,
+                                  ]
+                                : [
+                                    PettoColors.cream1.withValues(alpha: .96),
+                                    PettoColors.white,
+                                  ],
+                          ),
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(
+                            color: hasPhoto
+                                ? PettoColors.sageBorder.withValues(alpha: .75)
+                                : PettoColors.cream3.withValues(alpha: .48),
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 220),
+                                  child: Container(
+                                    key: ValueKey(hasPhoto),
+                                    width: 52,
+                                    height: 52,
+                                    decoration: BoxDecoration(
+                                      color: PettoColors.white.withValues(
+                                        alpha: .94,
+                                      ),
+                                      borderRadius: BorderRadius.circular(18),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: PettoColors.ink0.withValues(
+                                            alpha: .05,
+                                          ),
+                                          blurRadius: 16,
+                                          offset: const Offset(0, 6),
+                                        ),
+                                      ],
+                                    ),
+                                    child: hasPhoto
+                                        ? Center(
+                                            child: PetAvatar(
+                                              pet: pet,
+                                              size: 36,
+                                              showCameraBadge: true,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.photo_camera_back_rounded,
+                                            color: PettoColors.amber,
+                                            size: 24,
+                                          ),
+                                  ),
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              hasPhoto
+                                                  ? 'Photo ready'
+                                                  : 'Photo check-in',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: PettoTextStyles.body(
+                                                PettoColors.ink0,
+                                                size: 14,
+                                                weight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          AnimatedSwitcher(
+                                            duration: const Duration(
+                                              milliseconds: 220,
+                                            ),
+                                            child: Container(
+                                              key: ValueKey(hasPhoto),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 8,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: hasPhoto
+                                                    ? PettoColors.sagePale
+                                                    : PettoColors.white
+                                                          .withValues(
+                                                            alpha: .72,
+                                                          ),
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                                border: Border.all(
+                                                  color: hasPhoto
+                                                      ? PettoColors.sageBorder
+                                                            .withValues(
+                                                              alpha: .72,
+                                                            )
+                                                      : PettoColors.cream3
+                                                            .withValues(
+                                                              alpha: .52,
+                                                            ),
+                                                ),
+                                              ),
+                                              child: Text(
+                                                hasPhoto ? 'Ready' : 'Add',
+                                                style: PettoTextStyles.body(
+                                                  hasPhoto
+                                                      ? PettoColors.sage
+                                                      : PettoColors.ink2,
+                                                  size: 11,
+                                                  weight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        hasPhoto
+                                            ? _selectedImageLabel
+                                            : 'Add a photo, a short note, then ask PETTO.',
+                                        style: PettoTextStyles.body(
+                                          PettoColors.ink2,
+                                          size: 12,
+                                          height: 1.45,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: () {
+                                    setState(() {
+                                      _selectedImageLabel =
+                                          'Camera capture for ${pet.name}';
+                                    });
+                                  },
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: PettoColors.amber,
+                                    side: const BorderSide(
+                                      color: PettoColors.cream3,
+                                      width: 1,
+                                    ),
+                                    backgroundColor: PettoColors.white
+                                        .withValues(alpha: .92),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(18),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 12,
+                                    ),
+                                    textStyle: PettoTextStyles.body(
+                                      PettoColors.amber,
+                                      size: 12,
+                                      weight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.camera_alt_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text('Take'),
+                                ),
+                                FilledButton.icon(
+                                  onPressed: () {
+                                    setState(() {
+                                      _selectedImageLabel =
+                                          'Gallery photo for ${pet.name}';
+                                    });
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: PettoColors.sageLight,
+                                    foregroundColor: PettoColors.white,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(18),
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 12,
+                                    ),
+                                    textStyle: PettoTextStyles.body(
+                                      PettoColors.white,
+                                      size: 12,
+                                      weight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  icon: const Icon(
+                                    Icons.photo_library_rounded,
+                                    size: 16,
+                                  ),
+                                  label: Text(hasPhoto ? 'Change' : 'Select'),
+                                ),
+                                if (assessment != null)
+                                  OutlinedButton.icon(
+                                    onPressed: _shareAssessmentToVet,
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: PettoColors.ink2,
+                                      side: const BorderSide(
+                                        color: PettoColors.cream3,
+                                        width: 1,
+                                      ),
+                                      backgroundColor: PettoColors.white
+                                          .withValues(alpha: .82),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(18),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 12,
+                                      ),
+                                      textStyle: PettoTextStyles.body(
+                                        PettoColors.ink2,
+                                        size: 12,
+                                        weight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.forward_to_inbox_rounded,
+                                      size: 16,
+                                    ),
+                                    label: const Text('Send'),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: PettoColors.cream0.withValues(
+                                  alpha: .84,
+                                ),
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(
+                                  color: PettoColors.cream3.withValues(
+                                    alpha: .42,
+                                  ),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 34,
+                                    height: 34,
+                                    decoration: BoxDecoration(
+                                      color: PettoColors.white.withValues(
+                                        alpha: .72,
+                                      ),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: const Icon(
+                                      Icons.edit_note_rounded,
+                                      size: 18,
+                                      color: PettoColors.ink3,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _symptomController,
+                                      minLines: 1,
+                                      maxLines: 1,
+                                      textAlignVertical:
+                                          TextAlignVertical.center,
+                                      style: PettoTextStyles.body(
+                                        PettoColors.ink1,
+                                        size: 13,
+                                        weight: FontWeight.w600,
+                                      ),
+                                      decoration: InputDecoration(
+                                        hintText: 'Quick notes for PETTO...',
+                                        fillColor: Colors.transparent,
+                                        hintStyle: PettoTextStyles.body(
+                                          PettoColors.ink3,
+                                          size: 12,
+                                          weight: FontWeight.w600,
+                                        ),
+                                        isCollapsed: true,
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                              vertical: 10,
+                                            ),
+                                        border: InputBorder.none,
+                                        enabledBorder: InputBorder.none,
+                                        focusedBorder: InputBorder.none,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  IconButton(
+                                    onPressed: () => _symptomController.clear(),
+                                    splashRadius: 18,
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            if (assessment == null)
+                              PettoButton(
+                                label: _analyzingAssessment
+                                    ? 'Analyzing...'
+                                    : 'Analyze',
+                                onPressed: _analyzingAssessment
+                                    ? null
+                                    : _runAssessment,
+                                icon: Icons.psychology_alt_rounded,
+                                fullWidth: true,
+                              )
+                            else
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: PettoButton(
+                                      label: _analyzingAssessment
+                                          ? 'Analyzing...'
+                                          : 'Analyze',
+                                      onPressed: _analyzingAssessment
+                                          ? null
+                                          : _runAssessment,
+                                      icon: Icons.psychology_alt_rounded,
+                                      fullWidth: true,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (assessment != null) ...[
+                        const SizedBox(height: 14),
+                        _AiAssessmentPeekCard(assessment: assessment),
+                      ],
+                      const SizedBox(height: 14),
+                      Container(
+                        height: compact ? 338 : 362,
+                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                        decoration: BoxDecoration(
+                          color: PettoColors.white.withValues(alpha: .64),
+                          borderRadius: BorderRadius.circular(26),
+                          border: Border.all(
+                            color: PettoColors.cream3.withValues(alpha: .4),
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Center(
+                              child: Container(
+                                width: 52,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: PettoColors.cream2,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Expanded(
+                              child: ListView.separated(
+                                controller: _chatScrollController,
+                                physics: const BouncingScrollPhysics(),
+                                itemBuilder: (context, index) {
+                                  if (_sending && index == _messages.length) {
+                                    return const _AiTypingBubble();
+                                  }
+                                  return _AiChatBubble(
+                                    message: _messages[index],
+                                  );
+                                },
+                                separatorBuilder: (context, _) =>
+                                    const SizedBox(height: 12),
+                                itemCount:
+                                    _messages.length + (_sending ? 1 : 0),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      if (!_sending)
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            _AiSuggestionPill(
+                              label: 'Heart',
+                              emoji: '💓',
+                              onTap: () => primePrompt('Heart rate ok?'),
+                            ),
+                            _AiSuggestionPill(
+                              label: 'Food',
+                              emoji: '🍽️',
+                              onTap: () => primePrompt('Diet tips'),
+                            ),
+                            _AiSuggestionPill(
+                              label: 'Vet',
+                              emoji: '🩺',
+                              onTap: () => primePrompt('Vet needed?'),
+                            ),
+                            _AiSuggestionPill(
+                              label: 'Summary',
+                              emoji: '✨',
+                              onTap: () => primePrompt('Quick summary'),
+                            ),
+                          ],
+                        ),
+                      if (!_sending) const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: PettoColors.white.withValues(alpha: .88),
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(
+                            color: _sending
+                                ? PettoColors.amberLight.withValues(alpha: .6)
+                                : PettoColors.cream3.withValues(alpha: .42),
+                            width: 1,
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: PettoColors.amberPale,
+                                borderRadius: BorderRadius.circular(15),
+                              ),
+                              child: const Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 18,
+                                color: PettoColors.amber,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextField(
+                                controller: _chatController,
+                                onSubmitted: (_) => _sendMessage(),
+                                minLines: 1,
+                                maxLines: 3,
+                                textInputAction: TextInputAction.send,
+                                decoration: const InputDecoration(
+                                  hintText: 'Ask PETTO...',
+                                  filled: false,
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
+                                  contentPadding: EdgeInsets.symmetric(
+                                    horizontal: 0,
+                                    vertical: 12,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              curve: Curves.easeOut,
+                              width: 48,
+                              height: 48,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: _sending
+                                      ? [PettoColors.cream2, PettoColors.cream1]
+                                      : [
+                                          PettoColors.amber,
+                                          PettoColors.amberLight,
+                                        ],
+                                ),
+                                shape: BoxShape.circle,
+                                boxShadow: _sending
+                                    ? null
+                                    : [
+                                        BoxShadow(
+                                          color: PettoColors.amber.withValues(
+                                            alpha: .24,
+                                          ),
+                                          blurRadius: 12,
+                                          offset: const Offset(0, 5),
+                                        ),
+                                      ],
+                              ),
+                              child: IconButton(
+                                onPressed: _sending ? null : _sendMessage,
+                                icon: _sending
+                                    ? SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.1,
+                                          valueColor:
+                                              AlwaysStoppedAnimation<Color>(
+                                                PettoColors.ink3,
+                                              ),
+                                        ),
+                                      )
+                                    : const Icon(
+                                        Icons.send_rounded,
+                                        color: PettoColors.white,
+                                      ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
                 ),
-              ],
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: PettoColors.amberPale,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: PettoColors.amberLight),
-                ),
-                child: Text(
-                  'Follow-up chat for ${pet.name} — HR ${pet.heartRate} bpm · ${pet.temperature.toStringAsFixed(1)}°C · ${petStatusLabel(pet.status)}',
-                  style: PettoTextStyles.body(PettoColors.ink1, size: 12),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                height: 320,
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: PettoColors.cream0,
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: ListView.separated(
-                  itemBuilder: (context, index) {
-                    final message = _messages[index];
-                    final user = message.role == ChatRole.user;
-                    return Row(
-                      mainAxisAlignment: user
-                          ? MainAxisAlignment.end
-                          : MainAxisAlignment.start,
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        if (!user) ...[
-                          Container(
-                            width: 32,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              color: PettoColors.amberPale,
-                              borderRadius: BorderRadius.circular(11),
-                              border: Border.all(
-                                color: PettoColors.amberLight,
-                                width: 1.2,
-                              ),
-                            ),
-                            child: const Icon(
-                              Icons.pets_rounded,
-                              size: 16,
-                              color: PettoColors.amber,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
-                        Flexible(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 13,
-                            ),
-                            decoration: BoxDecoration(
-                              color: user
-                                  ? PettoColors.amber
-                                  : PettoColors.white,
-                              borderRadius: BorderRadius.only(
-                                topLeft: const Radius.circular(20),
-                                topRight: const Radius.circular(20),
-                                bottomLeft: Radius.circular(user ? 20 : 6),
-                                bottomRight: Radius.circular(user ? 6 : 20),
-                              ),
-                              border: user
-                                  ? null
-                                  : Border.all(
-                                      color: PettoColors.cream2,
-                                      width: 1.4,
-                                    ),
-                              boxShadow: user
-                                  ? [
-                                      BoxShadow(
-                                        color: PettoColors.amber.withOpacity(
-                                          .18,
-                                        ),
-                                        blurRadius: 14,
-                                        offset: const Offset(0, 4),
-                                      ),
-                                    ]
-                                  : const [
-                                      BoxShadow(
-                                        color: PettoColors.shadow,
-                                        blurRadius: 8,
-                                        offset: Offset(0, 2),
-                                      ),
-                                    ],
-                            ),
-                            child: Text(
-                              message.text,
-                              style: PettoTextStyles.body(
-                                user ? PettoColors.white : PettoColors.ink0,
-                                size: 14,
-                                height: 1.6,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                  separatorBuilder: (_, __) => const SizedBox(height: 12),
-                  itemCount: _messages.length,
-                ),
-              ),
-              const SizedBox(height: 14),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: PettoMockData.quickPrompts(pet)
-                      .map(
-                        (prompt) => Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ActionChip(
-                            onPressed: () => _sendMessage(prompt),
-                            backgroundColor: PettoColors.white,
-                            side: const BorderSide(
-                              color: PettoColors.cream2,
-                              width: 1.3,
-                            ),
-                            label: Text(
-                              prompt,
-                              style: PettoTextStyles.body(
-                                PettoColors.ink1,
-                                size: 12,
-                                weight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ),
-                      )
-                      .toList(),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _chatController,
-                      onSubmitted: (_) => _sendMessage(),
-                      decoration: InputDecoration(
-                        hintText: 'Ask about ${pet.name}...',
-                        filled: true,
-                        fillColor: PettoColors.white,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  FilledButton(
-                    onPressed: _sending ? null : _sendMessage,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _sending
-                          ? PettoColors.cream1
-                          : PettoColors.amber,
-                      minimumSize: const Size(52, 52),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    child: Icon(
-                      Icons.send_rounded,
-                      color: _sending ? PettoColors.ink3 : PettoColors.white,
-                    ),
-                  ),
-                ],
               ),
             ],
           ),
@@ -2868,7 +3092,7 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
                           PettoButton(
                             label: vet.available ? 'Consult' : 'Offline',
                             onPressed: vet.available
-                                ? () => _openConsultDialog(vet)
+                                ? () => _openVetChatSheet(vet)
                                 : null,
                             compact: true,
                             color: vet.available
@@ -2969,7 +3193,7 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
                               ),
                               PettoPill(
                                 label: entry.value,
-                                background: entry.color.withOpacity(.10),
+                                background: entry.color.withValues(alpha: .10),
                                 foreground: entry.color,
                               ),
                             ],
@@ -3040,6 +3264,1609 @@ class _PettoAppShellScreenState extends State<PettoAppShellScreen> {
             ],
           ),
         ),
+      ],
+    );
+  }
+}
+
+class _AiHeroBanner extends StatelessWidget {
+  const _AiHeroBanner({required this.pet, this.assessment});
+
+  final PetProfile pet;
+  final AiAssessment? assessment;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = assessment == null
+        ? PettoColors.rose
+        : assessmentRiskColor(assessment!.risk);
+    final moodLabel = switch (assessment?.risk) {
+      AssessmentRisk.high => 'Watch closely',
+      AssessmentRisk.moderate => 'Gentle care',
+      _ => pet.status == PetStatus.healthy ? 'Bright mood' : 'Check-in',
+    };
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            PettoColors.cream1,
+            PettoColors.white,
+            accent.withValues(alpha: .03),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: PettoColors.cream3.withValues(alpha: .4),
+          width: 1,
+        ),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: PettoColors.white.withValues(alpha: .92),
+              borderRadius: BorderRadius.circular(18),
+              boxShadow: [
+                BoxShadow(
+                  color: PettoColors.ink0.withValues(alpha: .04),
+                  blurRadius: 14,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: Center(child: PetAvatar(pet: pet, size: 34)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${pet.name} context',
+                  style: PettoTextStyles.heading(PettoColors.ink0, size: 17),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  assessment == null
+                      ? 'Ask anything about today\'s care.'
+                      : assessment!.recommendation,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: PettoTextStyles.body(
+                    PettoColors.ink2,
+                    size: 12,
+                    height: 1.45,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+            decoration: BoxDecoration(
+              color: assessment == null
+                  ? PettoColors.rosePale.withValues(alpha: .72)
+                  : assessmentRiskSurface(
+                      assessment!.risk,
+                    ).withValues(alpha: .82),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Mood',
+                  style: PettoTextStyles.body(
+                    PettoColors.ink3,
+                    size: 9,
+                    weight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  moodLabel,
+                  style: PettoTextStyles.body(
+                    accent,
+                    size: 11,
+                    weight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AiAssessmentPeekCard extends StatelessWidget {
+  const _AiAssessmentPeekCard({required this.assessment});
+
+  final AiAssessment assessment;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = assessmentRiskColor(assessment.risk);
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            assessmentRiskSurface(assessment.risk).withValues(alpha: .84),
+            PettoColors.white,
+          ],
+        ),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: accent.withValues(alpha: .16)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: PettoColors.white.withValues(alpha: .92),
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: [
+                    BoxShadow(
+                      color: PettoColors.ink0.withValues(alpha: .04),
+                      blurRadius: 12,
+                      offset: const Offset(0, 5),
+                    ),
+                  ],
+                ),
+                child: Icon(Icons.favorite_rounded, size: 18, color: accent),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Latest read',
+                      style: PettoTextStyles.body(
+                        PettoColors.ink3,
+                        size: 10,
+                        weight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      assessmentRiskLabel(assessment.risk),
+                      style: PettoTextStyles.heading(accent, size: 18),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: PettoColors.white.withValues(alpha: .86),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  assessment.sharedWithVet ? 'Shared' : 'Private',
+                  style: PettoTextStyles.body(
+                    assessment.sharedWithVet
+                        ? PettoColors.sage
+                        : PettoColors.ink2,
+                    size: 11,
+                    weight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Text(
+            assessment.observation,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: PettoTextStyles.body(
+              PettoColors.ink1,
+              size: 13,
+              weight: FontWeight.w600,
+              height: 1.55,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _AiMetaChip(
+                icon: Icons.schedule_rounded,
+                label: formatRelativeDay(assessment.analyzedAt),
+              ),
+              _AiMetaChip(
+                icon: Icons.photo_outlined,
+                label: assessment.imageLabel,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AiStatBadge extends StatelessWidget {
+  const _AiStatBadge({
+    required this.label,
+    required this.value,
+    required this.color,
+    required this.background,
+    required this.borderColor,
+    this.suffix,
+  });
+
+  final String label;
+  final String value;
+  final Color color;
+  final Color background;
+  final Color borderColor;
+  final String? suffix;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = switch (label) {
+      'Heart' => Icons.favorite_rounded,
+      'Temp' => Icons.thermostat_rounded,
+      'Mood' => Icons.wb_twilight_rounded,
+      _ => Icons.auto_awesome_rounded,
+    };
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            background.withValues(alpha: .98),
+            Color.lerp(background, color, .06)?.withValues(alpha: .94) ??
+                background.withValues(alpha: .94),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: borderColor.withValues(alpha: .58), width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: color.withValues(alpha: .08),
+            blurRadius: 12,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: .12),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Icon(icon, size: 11, color: color),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: PettoTextStyles.body(
+                  PettoColors.ink2,
+                  size: 9,
+                  weight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Text(
+            suffix == null ? value : '$value ${suffix!}',
+            style: PettoTextStyles.body(
+              color,
+              size: 13,
+              weight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AiMetaChip extends StatelessWidget {
+  const _AiMetaChip({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: PettoColors.white.withValues(alpha: .9),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: PettoColors.cream3.withValues(alpha: .52),
+          width: 1,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: PettoColors.ink3),
+          const SizedBox(width: 7),
+          Text(
+            label,
+            style: PettoTextStyles.body(
+              PettoColors.ink1,
+              size: 11,
+              weight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AiSuggestionPill extends StatelessWidget {
+  const _AiSuggestionPill({
+    required this.label,
+    required this.emoji,
+    required this.onTap,
+  });
+
+  final String label;
+  final String emoji;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(24),
+        child: Ink(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                PettoColors.white.withValues(alpha: .94),
+                PettoColors.cream1.withValues(alpha: .86),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: PettoColors.cream3.withValues(alpha: .56),
+              width: 1,
+            ),
+          ),
+          child: Text(
+            '$emoji  $label',
+            style: PettoTextStyles.body(
+              PettoColors.ink2,
+              size: 12,
+              weight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AiChatBubble extends StatelessWidget {
+  const _AiChatBubble({required this.message});
+
+  final ChatMessage message;
+
+  @override
+  Widget build(BuildContext context) {
+    final user = message.role == ChatRole.user;
+
+    return Row(
+      mainAxisAlignment: user ? MainAxisAlignment.end : MainAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        if (!user) ...[
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  PettoColors.amberLight,
+                  PettoColors.amberLight.withValues(alpha: .76),
+                ],
+              ),
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: PettoColors.amber.withValues(alpha: .14),
+                  blurRadius: 12,
+                  offset: const Offset(0, 5),
+                ),
+              ],
+            ),
+            child: const Icon(
+              Icons.pets_rounded,
+              color: PettoColors.white,
+              size: 18,
+            ),
+          ),
+          const SizedBox(width: 10),
+        ],
+        Flexible(
+          child: Column(
+            crossAxisAlignment: user
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 13,
+                ),
+                decoration: BoxDecoration(
+                  gradient: user
+                      ? LinearGradient(
+                          colors: [
+                            PettoColors.amberLight,
+                            PettoColors.amber.withValues(alpha: .88),
+                          ],
+                        )
+                      : null,
+                  color: user ? null : PettoColors.white.withValues(alpha: .9),
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(20),
+                    topRight: const Radius.circular(20),
+                    bottomLeft: Radius.circular(user ? 20 : 4),
+                    bottomRight: Radius.circular(user ? 4 : 20),
+                  ),
+                  border: user
+                      ? null
+                      : Border.all(
+                          color: PettoColors.cream3.withValues(alpha: .36),
+                          width: 1,
+                        ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: user
+                          ? PettoColors.amber.withValues(alpha: .16)
+                          : PettoColors.ink0.withValues(alpha: .04),
+                      blurRadius: user ? 16 : 10,
+                      offset: Offset(0, user ? 6 : 4),
+                    ),
+                  ],
+                ),
+                child: Text(
+                  message.text,
+                  style: PettoTextStyles.body(
+                    user ? PettoColors.white : PettoColors.ink0,
+                    size: 14,
+                    height: 1.7,
+                  ),
+                ),
+              ),
+              if (user && message.timeLabel != null) ...[
+                const SizedBox(height: 4),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    message.timeLabel!,
+                    style: PettoTextStyles.body(
+                      PettoColors.ink3,
+                      size: 11,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (user) ...[
+          const SizedBox(width: 10),
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: PettoColors.cream1.withValues(alpha: .74),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: PettoColors.cream3.withValues(alpha: .36),
+                width: 1.4,
+              ),
+            ),
+            child: const Icon(
+              Icons.person_outline_rounded,
+              color: PettoColors.ink2,
+              size: 18,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _AiTypingBubble extends StatelessWidget {
+  const _AiTypingBubble();
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [
+                PettoColors.amberLight,
+                PettoColors.amberLight.withValues(alpha: .76),
+              ],
+            ),
+            shape: BoxShape.circle,
+          ),
+          child: const Icon(
+            Icons.pets_rounded,
+            color: PettoColors.white,
+            size: 18,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+          decoration: BoxDecoration(
+            color: PettoColors.white.withValues(alpha: .9),
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(20),
+              topRight: Radius.circular(20),
+              bottomLeft: Radius.circular(4),
+              bottomRight: Radius.circular(20),
+            ),
+            border: Border.all(
+              color: PettoColors.cream3.withValues(alpha: .36),
+              width: 1,
+            ),
+          ),
+          child: const _TypingDots(color: PettoColors.amber),
+        ),
+      ],
+    );
+  }
+}
+
+class _TypingDots extends StatefulWidget {
+  const _TypingDots({required this.color});
+
+  final Color color;
+
+  @override
+  State<_TypingDots> createState() => _TypingDotsState();
+}
+
+class _TypingDotsState extends State<_TypingDots>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: List.generate(3, (index) {
+            final t = ((_controller.value + (index * .18)) % 1);
+            final scale = 0.78 + ((1 - ((t - .5).abs() * 2)) * .32);
+            return Padding(
+              padding: EdgeInsets.only(right: index == 2 ? 0 : 5),
+              child: Transform.scale(
+                scale: scale,
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: widget.color.withValues(alpha: .42 + (scale * .35)),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+            );
+          }),
+        );
+      },
+    );
+  }
+}
+
+class _StatusPulseDot extends StatefulWidget {
+  const _StatusPulseDot({required this.color});
+
+  final Color color;
+
+  @override
+  State<_StatusPulseDot> createState() => _StatusPulseDotState();
+}
+
+class _StatusPulseDotState extends State<_StatusPulseDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        final scale = 1 + (_controller.value * .18);
+        return Transform.scale(
+          scale: scale,
+          child: Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              color: widget.color,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: widget.color.withValues(alpha: .22),
+                  blurRadius: 10,
+                  spreadRadius: 1.5,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _VetChatMessage {
+  const _VetChatMessage({
+    required this.role,
+    required this.text,
+    required this.timeLabel,
+    this.read = false,
+    this.attachmentTitle,
+    this.attachmentDescription,
+  });
+
+  final String role;
+  final String text;
+  final String timeLabel;
+  final bool read;
+  final String? attachmentTitle;
+  final String? attachmentDescription;
+
+  bool get isUser => role == 'user';
+}
+
+class _VetDoctorAvatar extends StatelessWidget {
+  const _VetDoctorAvatar({required this.vet, this.size = 48});
+
+  final VetProfile vet;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final initials = vet.name
+        .split(' ')
+        .where((part) => part.isNotEmpty)
+        .take(2)
+        .map((part) => part[0])
+        .join()
+        .toUpperCase();
+    final gradients = <List<Color>>[
+      const [PettoColors.amber, PettoColors.amberLight],
+      const [PettoColors.sage, PettoColors.sageLight],
+      const [PettoColors.dusk, Color(0xFF7E6AA9)],
+      const [PettoColors.terra, PettoColors.terraLight],
+    ];
+    final colors = gradients[vet.id % gradients.length];
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(colors: colors),
+            shape: BoxShape.circle,
+            boxShadow: const [
+              BoxShadow(
+                color: PettoColors.shadow,
+                blurRadius: 14,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            initials,
+            style: PettoTextStyles.heading(PettoColors.white, size: size * .34),
+          ),
+        ),
+        if (vet.available)
+          Positioned(
+            right: 0,
+            bottom: 0,
+            child: Container(
+              width: size * .26,
+              height: size * .26,
+              decoration: BoxDecoration(
+                color: PettoColors.sage,
+                shape: BoxShape.circle,
+                border: Border.all(color: PettoColors.white, width: 2),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _VetConsultSheet extends StatefulWidget {
+  const _VetConsultSheet({
+    required this.vet,
+    required this.pet,
+    required this.assessment,
+    required this.onShareAssessment,
+  });
+
+  final VetProfile vet;
+  final PetProfile pet;
+  final AiAssessment? assessment;
+  final VoidCallback? onShareAssessment;
+
+  @override
+  State<_VetConsultSheet> createState() => _VetConsultSheetState();
+}
+
+class _VetConsultSheetState extends State<_VetConsultSheet> {
+  final TextEditingController _controller = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  late final List<_VetChatMessage> _messages;
+  bool _typing = false;
+  bool _shareOpen = false;
+  late bool _shared;
+
+  @override
+  void initState() {
+    super.initState();
+    _shared = widget.assessment?.sharedWithVet ?? false;
+    _messages = [
+      _VetChatMessage(
+        role: 'vet',
+        text:
+            'Hi, I checked ${widget.pet.name}\'s latest update. What feels off today?',
+        timeLabel: '10:02 AM',
+      ),
+    ];
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToLatest());
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  String get _vetShortName {
+    final parts = widget.vet.name.split(' ').where((part) => part.isNotEmpty);
+    return parts.length > 1 ? parts.elementAt(1) : widget.vet.name;
+  }
+
+  String _timeLabel() {
+    final now = DateTime.now();
+    final hour = now.hour % 12 == 0 ? 12 : now.hour % 12;
+    final minute = now.minute.toString().padLeft(2, '0');
+    final suffix = now.hour >= 12 ? 'PM' : 'AM';
+    return '$hour:$minute $suffix';
+  }
+
+  void _scrollToLatest() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scrollController.hasClients) {
+        return;
+      }
+      _scrollController.animateTo(
+        _scrollController.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  Future<void> _sendMessage() async {
+    final text = _controller.text.trim();
+    if (text.isEmpty || _typing) {
+      return;
+    }
+
+    setState(() {
+      _messages.add(
+        _VetChatMessage(
+          role: 'user',
+          text: text,
+          timeLabel: _timeLabel(),
+          read: true,
+        ),
+      );
+      _controller.clear();
+      _typing = true;
+    });
+    _scrollToLatest();
+
+    await Future<void>.delayed(const Duration(milliseconds: 1800));
+    if (!mounted) {
+      return;
+    }
+
+    final replies = <String>[
+      'Thanks. Keep an eye on appetite, breathing, and energy today.',
+      'Not urgent from the vitals alone, but keep tracking and book a check-up if it repeats.',
+      'That helps. Send updates if anything changes.',
+    ];
+
+    setState(() {
+      _typing = false;
+      _messages.add(
+        _VetChatMessage(
+          role: 'vet',
+          text: replies[_messages.length % replies.length],
+          timeLabel: _timeLabel(),
+        ),
+      );
+    });
+    _scrollToLatest();
+  }
+
+  Future<void> _shareRecords() async {
+    if (_shared) {
+      return;
+    }
+    widget.onShareAssessment?.call();
+    setState(() {
+      _shared = true;
+      _shareOpen = false;
+      _messages.add(
+        _VetChatMessage(
+          role: 'user',
+          text: 'Sharing ${widget.pet.name}\'s records.',
+          timeLabel: _timeLabel(),
+          read: true,
+          attachmentTitle: '${widget.pet.name}\'s Health Summary',
+          attachmentDescription:
+              'HR ${widget.pet.heartRate} bpm · ${widget.pet.temperature.toStringAsFixed(1)}°C · ${widget.pet.weight.toStringAsFixed(1)} kg',
+        ),
+      );
+    });
+    _scrollToLatest();
+
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _messages.add(
+        _VetChatMessage(
+          role: 'vet',
+          text: 'Received. This helps a lot.',
+          timeLabel: _timeLabel(),
+        ),
+      );
+    });
+    _scrollToLatest();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: PettoColors.cream0,
+      child: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 12),
+              decoration: BoxDecoration(
+                color: PettoColors.white,
+                border: Border(bottom: BorderSide(color: PettoColors.cream2)),
+              ),
+              child: Column(
+                children: [
+                  Center(
+                    child: Container(
+                      width: 54,
+                      height: 5,
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(
+                        color: PettoColors.cream3,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      IconButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        style: IconButton.styleFrom(
+                          backgroundColor: PettoColors.cream1,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        icon: const Icon(
+                          Icons.arrow_back_ios_new_rounded,
+                          size: 18,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      _VetDoctorAvatar(vet: widget.vet, size: 46),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.vet.name,
+                              style: PettoTextStyles.heading(
+                                PettoColors.ink0,
+                                size: 17,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (widget.vet.available)
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const _StatusPulseDot(
+                                        color: PettoColors.sage,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        'Online now',
+                                        style: PettoTextStyles.body(
+                                          PettoColors.sage,
+                                          size: 11,
+                                          weight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                Text(
+                                  widget.vet.specialty,
+                                  style: PettoTextStyles.body(
+                                    PettoColors.ink3,
+                                    size: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: PettoColors.cream1,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: PettoColors.cream2, width: 1),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: PettoColors.white,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.favorite_rounded,
+                                size: 16,
+                                color: PettoColors.terra,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    widget.pet.name,
+                                    style: PettoTextStyles.body(
+                                      PettoColors.ink0,
+                                      size: 12,
+                                      weight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'HR ${widget.pet.heartRate} bpm · ${widget.pet.temperature.toStringAsFixed(1)}°C · ${widget.pet.weight.toStringAsFixed(1)} kg',
+                                    style: PettoTextStyles.body(
+                                      PettoColors.ink2,
+                                      size: 11,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (!_shared)
+                              InkWell(
+                                onTap: () =>
+                                    setState(() => _shareOpen = !_shareOpen),
+                                borderRadius: BorderRadius.circular(18),
+                                child: Ink(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: PettoColors.amber,
+                                    borderRadius: BorderRadius.circular(18),
+                                  ),
+                                  child: Text(
+                                    'Share',
+                                    style: PettoTextStyles.body(
+                                      PettoColors.white,
+                                      size: 11,
+                                      weight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              )
+                            else
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.check_rounded,
+                                    size: 14,
+                                    color: PettoColors.sage,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Shared',
+                                    style: PettoTextStyles.body(
+                                      PettoColors.sage,
+                                      size: 11,
+                                      weight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                        if (_shareOpen && !_shared) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: PettoColors.white,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: PettoColors.cream2),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Share with Dr. $_vetShortName',
+                                  style: PettoTextStyles.body(
+                                    PettoColors.ink0,
+                                    size: 12,
+                                    weight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                _ShareRow(
+                                  label: 'Heart Rate',
+                                  value: '${widget.pet.heartRate} bpm',
+                                  color: PettoColors.terra,
+                                ),
+                                _ShareRow(
+                                  label: 'Temperature',
+                                  value:
+                                      '${widget.pet.temperature.toStringAsFixed(1)}°C',
+                                  color: PettoColors.amber,
+                                ),
+                                _ShareRow(
+                                  label: 'Weight',
+                                  value:
+                                      '${widget.pet.weight.toStringAsFixed(1)} kg',
+                                  color: PettoColors.sage,
+                                ),
+                                _ShareRow(
+                                  label: '7-day history',
+                                  value: 'Included',
+                                  color: PettoColors.dusk,
+                                ),
+                                if (widget.assessment != null)
+                                  _ShareRow(
+                                    label: 'AI assessment',
+                                    value: assessmentRiskLabel(
+                                      widget.assessment!.risk,
+                                    ),
+                                    color: assessmentRiskColor(
+                                      widget.assessment!.risk,
+                                    ),
+                                  ),
+                                const SizedBox(height: 10),
+                                PettoButton(
+                                  label: "Share ${widget.pet.name}'s Records",
+                                  onPressed: _shareRecords,
+                                  fullWidth: true,
+                                  compact: true,
+                                  icon: Icons.share_rounded,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                controller: _scrollController,
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Container(height: 1, color: PettoColors.cream2),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: PettoColors.cream1,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: PettoColors.cream2),
+                          ),
+                          child: const Icon(
+                            Icons.favorite_rounded,
+                            size: 14,
+                            color: PettoColors.rose,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Container(height: 1, color: PettoColors.cream2),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  ..._messages.asMap().entries.map(
+                    (entry) => Padding(
+                      padding: EdgeInsets.only(
+                        bottom: entry.key == _messages.length - 1 ? 0 : 12,
+                      ),
+                      child: _VetMessageBubble(
+                        message: entry.value,
+                        vet: widget.vet,
+                        showVetName: entry.key == 0 && !entry.value.isUser,
+                      ),
+                    ),
+                  ),
+                  if (_typing) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        _VetDoctorAvatar(vet: widget.vet, size: 34),
+                        const SizedBox(width: 10),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 14,
+                          ),
+                          decoration: BoxDecoration(
+                            color: PettoColors.white,
+                            borderRadius: const BorderRadius.only(
+                              topLeft: Radius.circular(20),
+                              topRight: Radius.circular(20),
+                              bottomLeft: Radius.circular(4),
+                              bottomRight: Radius.circular(20),
+                            ),
+                            border: Border.all(
+                              color: PettoColors.cream2,
+                              width: 1.2,
+                            ),
+                          ),
+                          child: const _TypingDots(color: PettoColors.dusk),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+              decoration: BoxDecoration(
+                color: PettoColors.white,
+                border: Border(top: BorderSide(color: PettoColors.cream2)),
+              ),
+              child: Column(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: PettoColors.white,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: _typing
+                            ? PettoColors.duskBorder
+                            : PettoColors.cream2,
+                        width: 1.3,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _controller,
+                            minLines: 1,
+                            maxLines: 3,
+                            onSubmitted: (_) => _sendMessage(),
+                            decoration: InputDecoration(
+                              hintText: 'Message Dr. $_vetShortName...',
+                              filled: false,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 12,
+                              ),
+                            ),
+                          ),
+                        ),
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          width: 50,
+                          height: 50,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: _typing
+                                  ? [PettoColors.cream2, PettoColors.cream1]
+                                  : const [PettoColors.dusk, Color(0xFF7060A0)],
+                            ),
+                            shape: BoxShape.circle,
+                          ),
+                          child: IconButton(
+                            onPressed: _typing ? null : _sendMessage,
+                            icon: _typing
+                                ? SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        PettoColors.ink3,
+                                      ),
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.send_rounded,
+                                    color: PettoColors.white,
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Usually replies in ~30 min',
+                    style: PettoTextStyles.body(
+                      PettoColors.ink3,
+                      size: 11,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ShareRow extends StatelessWidget {
+  const _ShareRow({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: PettoTextStyles.body(PettoColors.ink2, size: 12),
+            ),
+          ),
+          Text(
+            value,
+            style: PettoTextStyles.body(
+              color,
+              size: 12,
+              weight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VetMessageBubble extends StatelessWidget {
+  const _VetMessageBubble({
+    required this.message,
+    required this.vet,
+    required this.showVetName,
+  });
+
+  final _VetChatMessage message;
+  final VetProfile vet;
+  final bool showVetName;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: message.isUser
+          ? MainAxisAlignment.end
+          : MainAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        if (!message.isUser) ...[
+          _VetDoctorAvatar(vet: vet, size: 34),
+          const SizedBox(width: 10),
+        ],
+        Flexible(
+          child: Column(
+            crossAxisAlignment: message.isUser
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            children: [
+              if (showVetName) ...[
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 4),
+                  child: Text(
+                    vet.name.split(' ').take(2).join(' '),
+                    style: PettoTextStyles.body(
+                      PettoColors.ink3,
+                      size: 11,
+                      weight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 13,
+                ),
+                decoration: BoxDecoration(
+                  gradient: message.isUser
+                      ? const LinearGradient(
+                          colors: [PettoColors.dusk, Color(0xFF7060A0)],
+                        )
+                      : null,
+                  color: message.isUser ? null : PettoColors.white,
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(20),
+                    topRight: const Radius.circular(20),
+                    bottomLeft: Radius.circular(message.isUser ? 20 : 4),
+                    bottomRight: Radius.circular(message.isUser ? 4 : 20),
+                  ),
+                  border: message.isUser
+                      ? null
+                      : Border.all(color: PettoColors.cream2, width: 1.2),
+                  boxShadow: [
+                    BoxShadow(
+                      color: message.isUser
+                          ? PettoColors.dusk.withValues(alpha: .24)
+                          : PettoColors.shadow,
+                      blurRadius: message.isUser ? 18 : 8,
+                      offset: Offset(0, message.isUser ? 6 : 2),
+                    ),
+                  ],
+                ),
+                child: Text(
+                  message.text,
+                  style: PettoTextStyles.body(
+                    message.isUser ? PettoColors.white : PettoColors.ink0,
+                    size: 14,
+                    height: 1.7,
+                  ),
+                ),
+              ),
+              if (message.attachmentTitle != null) ...[
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: PettoColors.white,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: PettoColors.cream2, width: 1.1),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: PettoColors.terraPale,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.favorite_rounded,
+                          size: 18,
+                          color: PettoColors.terra,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              message.attachmentTitle!,
+                              style: PettoTextStyles.body(
+                                PettoColors.ink0,
+                                size: 12,
+                                weight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              message.attachmentDescription ?? '',
+                              style: PettoTextStyles.body(
+                                PettoColors.ink3,
+                                size: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (message.isUser) ...[
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      message.timeLabel,
+                      style: PettoTextStyles.body(
+                        PettoColors.ink3,
+                        size: 11,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                    if (message.read) ...[
+                      const SizedBox(width: 4),
+                      const Icon(
+                        Icons.check_rounded,
+                        size: 13,
+                        color: PettoColors.sage,
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (message.isUser) ...[
+          const SizedBox(width: 10),
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: PettoColors.cream1,
+              shape: BoxShape.circle,
+              border: Border.all(color: PettoColors.cream2, width: 1.8),
+            ),
+            child: const Icon(
+              Icons.person_outline_rounded,
+              size: 17,
+              color: PettoColors.ink2,
+            ),
+          ),
+        ],
       ],
     );
   }

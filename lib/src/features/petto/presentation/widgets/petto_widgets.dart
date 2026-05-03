@@ -956,63 +956,158 @@ class PetSelectorChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final typeLabel = pet.type == PetType.dog ? 'Dog' : 'Cat';
+    final statusColor = pet.status == PetStatus.healthy
+        ? PettoColors.sage
+        : PettoColors.terra;
+    final borderColor =
+        Color.lerp(PettoColors.cream2, pet.accentColor, selected ? .28 : .12) ??
+        PettoColors.cream2;
+    final iconSurface =
+        Color.lerp(PettoColors.white, pet.accentColor, selected ? .18 : .12) ??
+        PettoColors.white;
+    final backgroundTop = selected
+        ? Color.lerp(PettoColors.white, pet.accentColor, .05) ??
+              PettoColors.white
+        : PettoColors.white;
+    final backgroundBottom = selected
+        ? Color.lerp(PettoColors.cream1, pet.accentColor, .07) ??
+              PettoColors.cream1
+        : PettoColors.cream1;
+
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
+      borderRadius: BorderRadius.circular(26),
       child: AnimatedScale(
-        duration: const Duration(milliseconds: 180),
-        scale: selected ? 1.03 : 1,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        scale: selected ? 1.015 : 1,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            color: selected ? PettoColors.amberPale : PettoColors.white,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: selected ? PettoColors.amberLight : PettoColors.cream2,
-              width: 1.4,
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [backgroundTop, backgroundBottom],
             ),
-            boxShadow: selected
-                ? [
-                    BoxShadow(
-                      color: pet.accentColor.withValues(alpha: .12),
-                      blurRadius: 14,
-                      offset: const Offset(0, 4),
-                    ),
-                  ]
-                : null,
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(
+              color: borderColor.withValues(alpha: selected ? .9 : .72),
+              width: selected ? 1.4 : 1.1,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: selected
+                    ? pet.accentColor.withValues(alpha: .12)
+                    : PettoColors.ink0.withValues(alpha: .045),
+                blurRadius: selected ? 16 : 12,
+                offset: Offset(0, selected ? 6 : 5),
+              ),
+            ],
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              SizedBox(
-                width: 18,
-                height: 18,
-                child: selected
-                    ? PettoBob(
-                        offset: 1.8,
-                        duration: const Duration(milliseconds: 1800),
-                        child: PetIllustration(
-                          type: pet.type,
-                          color: pet.accentColor,
-                          size: 18,
-                        ),
-                      )
-                    : PetIllustration(
-                        type: pet.type,
-                        color: pet.accentColor,
-                        size: 18,
-                      ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                pet.name,
-                style: PettoTextStyles.body(
-                  selected ? PettoColors.amber : PettoColors.ink2,
-                  size: 12,
-                  weight: FontWeight.w700,
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: iconSurface,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: borderColor.withValues(alpha: .34),
+                    width: 1.2,
+                  ),
+                ),
+                child: Center(
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: selected
+                        ? PettoBob(
+                            offset: 1.6,
+                            duration: const Duration(milliseconds: 1800),
+                            child: PetIllustration(
+                              type: pet.type,
+                              color: pet.accentColor,
+                              size: 20,
+                            ),
+                          )
+                        : PetIllustration(
+                            type: pet.type,
+                            color: pet.accentColor,
+                            size: 20,
+                          ),
+                  ),
                 ),
               ),
+              const SizedBox(width: 10),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    pet.name,
+                    style: PettoTextStyles.body(
+                      selected ? PettoColors.ink1 : PettoColors.ink2,
+                      size: 14,
+                      weight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: statusColor.withValues(alpha: .8),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        typeLabel,
+                        style: PettoTextStyles.body(
+                          selected ? PettoColors.ink3 : PettoColors.ink3,
+                          size: 10,
+                          weight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              if (selected) ...[
+                const SizedBox(width: 10),
+                AnimatedOpacity(
+                  duration: const Duration(milliseconds: 220),
+                  opacity: selected ? 1 : 0,
+                  child: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      color: PettoColors.white.withValues(alpha: .82),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: borderColor.withValues(alpha: .35),
+                        width: 1,
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.check_rounded,
+                      size: 13,
+                      color: pet.accentColor,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
